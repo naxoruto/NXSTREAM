@@ -77,12 +77,23 @@ macro_rules! trf {
 
 /// Primer idioma preferido del sistema entre español e inglés. Si no hay
 /// ninguno de los dos, inglés.
+#[cfg(target_os = "macos")]
 fn system_prefers_english() -> bool {
     objc2::rc::autoreleasepool(|_| {
         let languages = objc2_foundation::NSLocale::preferredLanguages();
         let codes: Vec<String> = languages.iter().map(|l| l.to_string()).collect();
         prefers_english(codes.iter().map(String::as_str))
     })
+}
+
+/// NXSTREAM (Windows): todavía sin consulta al idioma de Windows. El idioma se
+/// puede fijar con `NXSTREAM_UI_LANGUAGE=es|en`; por defecto, español.
+#[cfg(not(target_os = "macos"))]
+fn system_prefers_english() -> bool {
+    match std::env::var("NXSTREAM_UI_LANGUAGE") {
+        Ok(value) => value.to_ascii_lowercase().starts_with("en"),
+        Err(_) => false,
+    }
 }
 
 fn prefers_english<'a>(codes: impl IntoIterator<Item = &'a str>) -> bool {

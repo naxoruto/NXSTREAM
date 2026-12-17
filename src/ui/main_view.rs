@@ -330,11 +330,17 @@ impl MainView {
         if !self.probing.swap(true, std::sync::atomic::Ordering::AcqRel) {
             let (engine, slot, probing) = (self.engine.clone(), self.device_probe.clone(), self.probing.clone());
             cx.background_spawn(async move {
+                #[cfg(target_os = "macos")]
                 objc2::rc::autoreleasepool(|_| {
                     // Sigue al micro elegido cuando se enchufa y vuelve al predeterminado si se desenchufa.
                     engine.check_audio_devices();
                     *slot.lock() = Some((devices::list_microphones(), devices::default_microphone()));
                 });
+                #[cfg(not(target_os = "macos"))]
+                {
+                    engine.check_audio_devices();
+                    *slot.lock() = Some((devices::list_microphones(), devices::default_microphone()));
+                }
                 probing.store(false, std::sync::atomic::Ordering::Release);
             })
             .detach();
@@ -2516,9 +2522,12 @@ impl Render for PreviewView {
                             },
                             move |_, rects, window, cx| {
                                 for (canvas, rect) in &rects {
+                                    #[cfg(target_os = "macos")]
                                     if let Some((_, frame)) = frames.iter().find(|(c, _)| c == canvas) {
                                         window.paint_surface(*rect, frame.0.clone());
                                     }
+                                    #[cfg(not(target_os = "macos"))]
+                                    let _ = (canvas, rect);
                                 }
                                 if rects.len() > 1 {
                                     for (canvas, rect) in &rects {

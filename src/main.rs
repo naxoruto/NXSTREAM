@@ -8,10 +8,16 @@
 #[macro_use]
 mod i18n;
 mod config;
+#[cfg(target_os = "macos")]
+mod engine;
+#[cfg(not(target_os = "macos"))]
+#[path = "engine_win/mod.rs"]
 mod engine;
 mod logging;
 mod oauth;
+#[cfg(target_os = "macos")]
 mod obs_import;
+#[cfg(target_os = "macos")]
 mod selftest;
 mod twitch;
 mod update;
@@ -30,25 +36,31 @@ fn main() {
     // modo (`cargo run`, terminal), el proceso se reemplaza a sí mismo con ella
     // (`exec`, mismo PID): cambiar el entorno en marcha no es seguro, porque los
     // frameworks del sistema ya han creado hilos que podrían leerlo a la vez.
+    #[cfg(target_os = "macos")]
     if std::env::var_os("Malloc").is_none() {
         relaunch_with_env("Malloc", "1");
     }
     logging::init();
+    #[cfg(target_os = "macos")]
     log::info!(
         "Midulive {} · macOS {} · {}",
         env!("CARGO_PKG_VERSION"),
         platform::process::sysctl_string("kern.osproductversion").unwrap_or_default(),
         platform::process::sysctl_string("machdep.cpu.brand_string").unwrap_or_default(),
     );
+    #[cfg(not(target_os = "macos"))]
+    log::info!("NXSTREAM (fork de Midulive) {} · {} · {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH);
     let args: Vec<String> = std::env::args().collect();
     if flag(&args, update::FINISH_FLAG) {
         let code = update::finish(&args);
         logging::flush();
         std::process::exit(code);
     }
+    #[cfg(target_os = "macos")]
     if flag(&args, "--import-obs") {
         std::process::exit(obs_import::cli(&args));
     }
+    #[cfg(target_os = "macos")]
     if flag(&args, "--selftest") {
         // La prueba corre en un hilo; el principal atiende el run loop como en la app real
         // (AVFoundation lo necesita para entregar muestras).
@@ -76,6 +88,7 @@ fn arg_value(args: &[String], name: &str) -> Option<String> {
 
 /// Reemplaza el proceso por el mismo ejecutable, con los mismos argumentos y
 /// `key=value` en el entorno. Sólo vuelve si no se pudo (y se sigue sin ella).
+#[cfg(target_os = "macos")]
 fn relaunch_with_env(key: &str, value: &str) {
     use std::os::unix::process::CommandExt;
     let Ok(exe) = std::env::current_exe() else { return };

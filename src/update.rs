@@ -230,29 +230,38 @@ pub fn running_app() -> Option<PathBuf> {
 /// Por qué no se puede instalar encima de `app`; `None` si se puede. En esos
 /// casos sólo queda descargarla a mano desde la página de la release.
 pub fn install_blocker(app: Option<&Path>) -> Option<&'static str> {
-    let Some(app) = app else {
-        return Some(tr("Midulive no se está ejecutando desde su app.", "Midulive isn't running from its app."));
-    };
-    // macOS abre las apps que no se han movido de la carpeta de la descarga
-    // desde una copia temporal de sólo lectura.
-    if app.components().any(|c| c.as_os_str() == "AppTranslocation") {
-        return Some(tr(
-            "Mueve Midulive a la carpeta Aplicaciones para poder actualizarla desde la app.",
-            "Move Midulive to the Applications folder to update it from the app.",
-        ));
+    #[cfg(target_os = "macos")]
+    {
+        let Some(app) = app else {
+            return Some(tr("Midulive no se está ejecutando desde su app.", "Midulive isn't running from its app."));
+        };
+        // macOS abre las apps que no se han movido de la carpeta de la descarga
+        // desde una copia temporal de sólo lectura.
+        if app.components().any(|c| c.as_os_str() == "AppTranslocation") {
+            return Some(tr(
+                "Mueve Midulive a la carpeta Aplicaciones para poder actualizarla desde la app.",
+                "Move Midulive to the Applications folder to update it from the app.",
+            ));
+        }
+        let parent = app.parent().unwrap_or(Path::new("/"));
+        if !::platform::fs::is_writable(parent) || !::platform::fs::is_writable(app) {
+            return Some(tr(
+                "Tu usuario no tiene permiso para cambiar la app en su carpeta.",
+                "Your user isn't allowed to change the app in its folder.",
+            ));
+        }
+        None
     }
-    let parent = app.parent().unwrap_or(Path::new("/"));
-    if !::platform::fs::is_writable(parent) || !::platform::fs::is_writable(app) {
-        return Some(tr(
-            "Tu usuario no tiene permiso para cambiar la app en su carpeta.",
-            "Your user isn't allowed to change the app in its folder.",
-        ));
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        Some(tr("Las actualizaciones automáticas solo están disponibles en macOS.", "Automatic updates are only available on macOS."))
     }
-    None
 }
 
 /// Carpeta donde se prepara la versión nueva: tiene que estar en el mismo
 /// volumen que la app para poder intercambiarlas de una vez.
+#[cfg(target_os = "macos")]
 fn staging_dir(app: &Path) -> PathBuf {
     use std::os::unix::fs::MetadataExt;
     let parent = app.parent().unwrap_or(Path::new("/"));
@@ -264,6 +273,11 @@ fn staging_dir(app: &Path) -> PathBuf {
         }
     }
     parent.join(".Midulive-update")
+}
+
+#[cfg(not(target_os = "macos"))]
+fn staging_dir(app: &Path) -> PathBuf {
+    app.parent().unwrap_or(Path::new(".")).join(".Midulive-update")
 }
 
 /// Descarga `release`, comprueba que es íntegra, nuestra y notarizada, y la deja
@@ -334,6 +348,7 @@ const WAIT_FOR_EXIT: Duration = Duration::from_secs(120);
 /// No se cambia la app mientras está abierta: macOS compara su firma con lo que
 /// hay en disco y, si ya no coinciden, le quita los permisos (pantalla, cámara,
 /// micro) sin preguntar.
+#[cfg(target_os = "macos")]
 pub fn install_when_closed(new_app: &Path, app: &Path) -> Result<()> {
     use std::os::unix::process::CommandExt;
     let exe = std::env::current_exe()?;
@@ -352,9 +367,15 @@ pub fn install_when_closed(new_app: &Path, app: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(target_os = "macos"))]
+pub fn install_when_closed(_new_app: &Path, _app: &Path) -> Result<()> {
+    anyhow::bail!("{}", tr("Las actualizaciones automáticas solo están disponibles en macOS.", "Automatic updates are only available on macOS."));
+}
+
 /// `midulive --finish-update <pid> <app nueva> <app>`: espera a que se cierre la
 /// app `pid`, intercambia las dos de una vez y abre la nueva. Si algo falla,
 /// abre la de antes y lo deja anotado para que lo cuente al abrirse.
+#[cfg(target_os = "macos")]
 pub fn finish(args: &[String]) -> i32 {
     let at = args.iter().position(|a| a == FINISH_FLAG).unwrap_or(0);
     let (Some(pid), Some(new_app), Some(app)) =
@@ -410,6 +431,11 @@ pub fn finish(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn finish(_args: &[String]) -> i32 {
+    2
 }
 
 fn failure_marker() -> Option<PathBuf> {
