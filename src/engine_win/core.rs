@@ -109,6 +109,7 @@ struct Recorder {
     audio_threads: Vec<JoinHandle<()>>,
     audio_enabled: bool,
     first_video: Option<Instant>,
+    audio_sent_frames: u64,
     frames_sent: u64,
     flip_buf: Vec<u8>,
 }
@@ -409,6 +410,7 @@ impl Engine {
             audio_threads,
             audio_enabled,
             first_video: None,
+            audio_sent_frames: 0,
             frames_sent: 0,
             flip_buf: Vec::new(),
         };
@@ -564,7 +566,7 @@ fn compositor_loop(inner: Arc<Inner>) {
                     *inner.last_record_error.lock().unwrap() = Some(format!("{error}"));
                 }
                 if rec.audio_enabled {
-                    rec.send_audio(&inner, fps);
+                    rec.send_audio(&inner);
                 }
             }
         }
@@ -676,20 +678,67 @@ impl Recorder {
         Ok(())
     }
 
-    fn send_audio(&mut self, inner: &Inner, _fps: u32) {
+    fn send_audio(&mut self, inner: &Inner) {
         let settings = inner.audio.lock().unwrap().clone();
         if !self.audio_enabled {
             return;
         }
         let mic_gain = if settings.mic_enabled && !settings.mic_muted { settings.mic_volume.max(0.0) } else { 0.0 };
         let sys_gain = if settings.system_enabled && !settings.system_muted { settings.system_volume.max(0.0) } else { 0.0 };
-        let (pcm, mixed) = audio::mix_available(&self.audio_bus, mic_gain, sys_gain);
-        if let Some(mixed) = mixed {
-            if !pcm.is_empty() {
-                if let Err(error) = self.encoder.send_audio_buffer(&pcm, 0) {
-                    *inner.last_record_error.lock().unwrap() = Some(format!("{error}"));
-                }
+
+        // Reloj de audio: 48 000 marcos por segundo desde el primer vídeo. Cada
+        // tick se envían EXACTAMENTE los marcos que faltan para ese tiempo; la
+        // duración del audio sigue a la del vídeo, no a la de las colas.
+        //
+        // La entrega va 60 ms por detrás del reloj (cola de jitter): así las
+        // colas de captura tienen margen cuando un paquete de WASAPI llega un
+        // poco tarde. Los timestamps del codificador empiezan en 0 igualmente,
+        // así que ese margen no retrasa el contenido respecto al vídeo.
+        const JITTER_NS: u64 = 60_000_000;
+        let now = Instant::now();
+        let base = self.first_video.unwrap_or(now);
+        let elapsed_ns = now.duration_since(base).as_nanos() as u64;
+        if elapsed_ns < JITTER_NS {
+            return;
+        }
+        let target = ((elapsed_ns - JITTER_NS) * 48_000 / 1_000_000_000) as u64;
+        if target <= self.audio_sent_frames {
+            return;
+        }
+        // Como mucho un segundo por tick; si el compositor se atrasa, el resto
+        // se recupera en los ticks siguientes.
+        let mut remaining = (target - self.audio_sent_frames).min(48_000) as usize;
+        let mut last_mixed: Option<audio::MixedBlock> = None;
+        let debug = std::env::var_os("NXSTREAM_AUDIO_DEBUG").is_some();
+        let mut got_mic = 0usize;
+        let mut got_sys = 0usize;
+        let mut requested = 0usize;
+        while remaining > 0 {
+            let block = remaining.min(4_800); // bloques de 100 ms
+            requested += block;
+            let (pcm, mixed) = audio::mix_frames(&self.audio_bus, block, mic_gain, sys_gain);
+            if let Err(error) = self.encoder.send_audio_buffer(&pcm, 0) {
+                *inner.last_record_error.lock().unwrap() = Some(format!("{error}"));
+                break;
             }
+            self.audio_sent_frames += block as u64;
+            remaining -= block;
+            got_mic += mixed.mic_frames;
+            got_sys += mixed.sys_frames;
+            last_mixed = Some(mixed);
+        }
+        if debug {
+            eprintln!(
+                "[nx audio] t={:.3}s need={} got_mic={} got_sys={} backlog_mic={} backlog_sys={}",
+                now.duration_since(base).as_secs_f64(),
+                requested,
+                got_mic,
+                got_sys,
+                self.audio_bus.backlog(audio::Side::Mic),
+                self.audio_bus.backlog(audio::Side::System),
+            );
+        }
+        if let Some(mixed) = last_mixed {
             if mixed.had_mic {
                 *inner.last_mic_at.lock().unwrap() = Some(Instant::now());
             }

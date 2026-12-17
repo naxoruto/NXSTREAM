@@ -65,9 +65,10 @@ pub fn run(args: &[String]) -> i32 {
     // "audio del sistema" de Windows = audio de la ventana capturada) en vez
     // del micrófono.
     let use_system = std::env::var_os("NXSTREAM_SELFTEST_SYSTEM").is_some();
+    let both = std::env::var_os("NXSTREAM_SELFTEST_BOTH").is_some();
     config.audio = AudioSettings {
-        mic_enabled: !use_system,
-        system_enabled: use_system,
+        mic_enabled: both || !use_system,
+        system_enabled: both || use_system,
         mic_volume: 1.0,
         system_volume: 1.0,
         ..AudioSettings::default()

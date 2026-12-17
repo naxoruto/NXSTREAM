@@ -84,9 +84,15 @@ impl AudioBus {
         }
     }
 
-    fn take(&self, side: Side) -> Vec<f32> {
+    /// Saca como mucho `max_frames` marcos (pares de muestras estéreo).
+    fn take(&self, side: Side, max_frames: usize) -> Vec<f32> {
         let mut queue = self.queue(side).lock().unwrap();
-        queue.drain(..).collect()
+        let n = queue.len().min(max_frames * 2);
+        queue.drain(..n).collect()
+    }
+
+    pub fn backlog(&self, side: Side) -> usize {
+        self.queue(side).lock().unwrap().len() / 2
     }
 }
 
@@ -96,19 +102,23 @@ pub struct MixedBlock {
     pub master_peak: f32,
     pub had_mic: bool,
     pub had_sys: bool,
+    pub mic_frames: usize,
+    pub sys_frames: usize,
 }
 
-/// Vacía lo que haya en las dos fuentes y lo mezcla a PCM s16le estéreo.
-/// Si una fuente no tiene muestras, se rellena con silencio.
-pub fn mix_available(bus: &AudioBus, mic_gain: f32, sys_gain: f32) -> (Vec<u8>, Option<MixedBlock>) {
-    let mic = bus.take(Side::Mic);
-    let sys = bus.take(Side::System);
+/// Mezcla exactamente `frames` marcos a PCM s16le estéreo. Toma de cada fuente
+/// lo que haya hasta ese número; si una se queda corta se completa con silencio.
+///
+/// Es importante que el número de marcos lo fije el reloj (48 000/s) y no el
+/// máximo de las dos colas: con micrófono y audio del sistema a la vez, sus
+/// bloques llegan con longitudes algo distintas y rellenar hasta el máximo en
+/// cada tick hacía que el audio durase más que el vídeo (desfase creciente) y
+/// metía ceros en la fuente más corta (microcortes).
+pub fn mix_frames(bus: &AudioBus, frames: usize, mic_gain: f32, sys_gain: f32) -> (Vec<u8>, MixedBlock) {
+    let mic = bus.take(Side::Mic, frames);
+    let sys = bus.take(Side::System, frames);
     let had_mic = !mic.is_empty();
     let had_sys = !sys.is_empty();
-    let frames = mic.len().max(sys.len()) / 2;
-    if frames == 0 {
-        return (Vec::new(), None);
-    }
     let mut out = Vec::with_capacity(frames * 4);
     let (mut mic_peak, mut sys_peak, mut master_peak) = (0.0f32, 0.0f32, 0.0f32);
     for i in 0..frames * 2 {
@@ -120,7 +130,7 @@ pub fn mix_available(bus: &AudioBus, mic_gain: f32, sys_gain: f32) -> (Vec<u8>, 
         master_peak = master_peak.max(value.abs());
         out.extend_from_slice(&((value * 32767.0).round() as i16).to_le_bytes());
     }
-    (out, Some(MixedBlock { mic_peak, sys_peak, master_peak, had_mic, had_sys }))
+    (out, MixedBlock { mic_peak, sys_peak, master_peak, had_mic, had_sys, mic_frames: mic.len() / 2, sys_frames: sys.len() / 2 })
 }
 
 /// Arranca un hilo de captura WASAPI. `pid = Some(x)` captura sólo el árbol de
