@@ -43,7 +43,20 @@ pub fn request_screen_permission() -> bool {
 }
 
 pub fn list_shareable() -> ShareableContent {
-    ShareableContent::default()
+    let mut out = ShareableContent::default();
+    for entry in platform::screen::list_windows() {
+        // Los `u32` de MiduLive llevan el valor del HWND. En Windows los handle
+        // de ventana son valores de 32 bits aunque el tipo nativo sea de 64.
+        out.windows.push(WindowInfo {
+            id: entry.hwnd as u32,
+            title: entry.title,
+            app: entry.app,
+            width: entry.width,
+            height: entry.height,
+        });
+    }
+    out.windows.sort_by(|a, b| a.app.to_lowercase().cmp(&b.app.to_lowercase()).then(a.title.cmp(&b.title)));
+    out
 }
 
 pub fn display_names() -> HashMap<u32, String> {

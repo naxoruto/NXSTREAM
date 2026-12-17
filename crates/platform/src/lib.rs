@@ -55,7 +55,7 @@ pub mod web;
 #[cfg(target_os = "windows")]
 mod win;
 #[cfg(target_os = "windows")]
-pub use win::{cg, input, process};
+pub use win::{cg, input, process, screen};
 
 #[cfg(target_os = "macos")]
 use std::cell::Cell;

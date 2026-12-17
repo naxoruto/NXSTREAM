@@ -51,6 +51,18 @@ fn main() {
     #[cfg(not(target_os = "macos"))]
     log::info!("NXSTREAM (fork de Midulive) {} · {} · {}", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH);
     let args: Vec<String> = std::env::args().collect();
+    #[cfg(target_os = "windows")]
+    if args.get(1).is_some_and(|a| a == "--nx-selftest-record") {
+        std::process::exit(engine::selftest::run(&args[2..]));
+    }
+    #[cfg(target_os = "windows")]
+    if args.get(1).is_some_and(|a| a == "--nx-selftest-ui-config") {
+        if args.len() < 4 {
+            eprintln!("uso: --nx-selftest-ui-config <carpeta> <subcadena del título>");
+            std::process::exit(2);
+        }
+        std::process::exit(engine::selftest::write_ui_config(&args[2], &args[3..]));
+    }
     if flag(&args, update::FINISH_FLAG) {
         let code = update::finish(&args);
         logging::flush();

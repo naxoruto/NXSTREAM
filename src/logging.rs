@@ -61,6 +61,11 @@ fn log_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("MIDULIVE_LOG_DIR") {
         return Some(PathBuf::from(dir));
     }
+    #[cfg(target_os = "windows")]
+    {
+        return Some(dirs::data_local_dir()?.join("NXSTREAM").join("logs"));
+    }
+    #[cfg(not(target_os = "windows"))]
     Some(dirs::home_dir()?.join("Library/Logs/Midulive"))
 }
 

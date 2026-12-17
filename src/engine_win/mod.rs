@@ -6,10 +6,13 @@
 //! interfaz abre, pero emitir o grabar devuelve un error explícito.
 
 pub mod audio;
+pub mod capture;
+pub mod compose;
 pub mod compositor;
 pub mod devices;
 pub mod enhanced;
 pub mod gpu;
+pub mod selftest;
 pub mod sys;
 
 mod core;
@@ -21,3 +24,4 @@ pub mod flv;
 pub mod rtmp;
 
 pub use self::core::{CanvasBitrate, DestState, DestStats, Engine, FrameHealth, Levels, Stats};
+pub use self::sys::PixelBuffer;

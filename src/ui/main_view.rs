@@ -2184,9 +2184,55 @@ struct PreviewView {
     main: Entity<MainView>,
     engine: Engine,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// NXSTREAM (Windows): imágenes de GPUI del último frame de cada lienzo.
+    #[cfg(not(target_os = "macos"))]
+    win_preview: Rc<std::cell::RefCell<Vec<WinPreviewEntry>>>,
     #[cfg(test)]
     renders: usize,
     _subs: [Subscription; 2],
+}
+
+/// Imagen que GPUI tiene en su atlas para un frame del preview en Windows.
+#[cfg(not(target_os = "macos"))]
+struct WinPreviewEntry {
+    canvas: Canvas,
+    serial: usize,
+    image: std::sync::Arc<gpui::RenderImage>,
+}
+
+/// Pinta el último frame del motor con `paint_image` de GPUI (Windows). Sustituye
+/// a `paint_surface`, que sólo existe en macOS. Mantiene una sola imagen por
+/// lienzo en el atlas: cuando llega un frame nuevo suelta la anterior antes de
+/// insertar la siguiente.
+#[cfg(not(target_os = "macos"))]
+fn paint_windows_preview(
+    window: &mut Window,
+    canvas: Canvas,
+    rect: Bounds<Pixels>,
+    frames: &[(Canvas, crate::engine::sys::PixelBuffer)],
+    cache: &Rc<std::cell::RefCell<Vec<WinPreviewEntry>>>,
+) {
+    let Some((_, frame)) = frames.iter().find(|(c, _)| *c == canvas) else { return };
+    let serial = frame.serial();
+    let mut cache = cache.borrow_mut();
+    let existing = cache.iter().position(|entry| entry.canvas == canvas);
+    let stale = match existing {
+        Some(i) => cache[i].serial != serial,
+        None => true,
+    };
+    if stale {
+        let Some(image) = frame.to_render_image() else { return };
+        match existing {
+            Some(i) => {
+                let _ = window.drop_image(cache[i].image.clone());
+                cache[i] = WinPreviewEntry { canvas, serial, image };
+            }
+            None => cache.push(WinPreviewEntry { canvas, serial, image }),
+        }
+    }
+    let Some(i) = cache.iter().position(|entry| entry.canvas == canvas) else { return };
+    let image = cache[i].image.clone();
+    let _ = window.paint_image(rect, rect, Default::default(), image, 0, false);
 }
 
 /// Alto reservado sobre cada lienzo para su nombre cuando se ven los dos.
@@ -2311,6 +2357,8 @@ impl PreviewView {
             main,
             engine,
             bounds: Rc::new(Cell::new(None)),
+            #[cfg(not(target_os = "macos"))]
+            win_preview: Rc::new(std::cell::RefCell::new(Vec::new())),
             #[cfg(test)]
             renders: 0,
             _subs,
@@ -2464,6 +2512,8 @@ impl Render for PreviewView {
 
         let engine = self.engine.clone();
         let bounds_cell = self.bounds.clone();
+        #[cfg(not(target_os = "macos"))]
+        let win_preview = self.win_preview.clone();
         let accent = palette::accent();
         div()
             .id("stage")
@@ -2527,7 +2577,7 @@ impl Render for PreviewView {
                                         window.paint_surface(*rect, frame.0.clone());
                                     }
                                     #[cfg(not(target_os = "macos"))]
-                                    let _ = (canvas, rect);
+                                    paint_windows_preview(window, *canvas, *rect, &frames, &win_preview);
                                 }
                                 if rects.len() > 1 {
                                     for (canvas, rect) in &rects {
